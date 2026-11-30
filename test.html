@@ -3,29 +3,47 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>高市圖議會題庫－入口測試</title>
+  <title>議會題庫 API 連線測試</title>
   <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
+    body {
+      font-family: sans-serif;
+      padding: 30px;
+      line-height: 1.8;
     }
-    iframe {
-      display: block;
-      width: 100%;
-      height: 100%;
-      border: 0;
+    pre {
+      background: #f1f5f9;
+      padding: 20px;
+      white-space: pre-wrap;
     }
   </style>
 </head>
 <body>
-  <iframe
-    src="https://script.google.com/macros/s/AKfycbwzgEXEXwumlLJP9ZdCumUtPODDSVbYMniy44Xw1uh678JuIICuEy7QGVdbbt6DkAtZ/exec"
-    title="高市圖議會題庫"
-    loading="eager">
-  </iframe>
+  <h2>議會題庫 API 連線測試</h2>
+  <pre id="result">正在測試連線...</pre>
+
+  <script>
+    const start = performance.now();
+    const result = document.getElementById("result");
+
+    fetch("https://script.google.com/macros/s/AKfycbyez_vGSDOyLrYfmchzzwgJHmRk1LuJ-d74yMcqCuCN30crJsTmVhLBRHkMKnTnd6yD/exec", {
+      credentials: "omit",
+      redirect: "follow",
+      cache: "no-store"
+    })
+    .then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    })
+    .then(data => {
+      const seconds = ((performance.now() - start) / 1000).toFixed(3);
+      result.textContent =
+        "連線成功！\n\n" +
+        JSON.stringify(data, null, 2) +
+        "\n\n完整連線耗時：" + seconds + " 秒";
+    })
+    .catch(err => {
+      result.textContent = "連線失敗：" + err.message;
+    });
+  </script>
 </body>
 </html>
