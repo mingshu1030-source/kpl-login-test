@@ -3,7 +3,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <title>議會題庫 API 連線測試</title>
+  <title>議會題庫 API 效能測試</title>
   <style>
     body {
       font-family: sans-serif;
@@ -18,31 +18,46 @@
   </style>
 </head>
 <body>
-  <h2>議會題庫 API 連線測試</h2>
-  <pre id="result">正在測試連線...</pre>
+  <h2>議會題庫 API 效能測試 V3</h2>
+  <pre id="result">正在傳輸 1000 筆測試資料...</pre>
 
   <script>
     const start = performance.now();
     const result = document.getElementById("result");
 
     fetch("https://script.google.com/macros/s/AKfycbyez_vGSDOyLrYfmchzzwgJHmRk1LuJ-d74yMcqCuCN30crJsTmVhLBRHkMKnTnd6yD/exec", {
+      method: "POST",
       credentials: "omit",
       redirect: "follow",
-      cache: "no-store"
+      headers: {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      body: JSON.stringify({
+        action: "performanceTest"
+      })
     })
     .then(r => {
       if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
+      return r.text();
     })
-    .then(data => {
+    .then(raw => {
+      const data = JSON.parse(raw);
+      if (!data.ok || !Array.isArray(data.data)) {
+        throw new Error("回傳格式不符");
+      }
+
       const seconds = ((performance.now() - start) / 1000).toFixed(3);
+      const mb = (new Blob([raw]).size / 1048576).toFixed(2);
+
       result.textContent =
-        "連線成功！\n\n" +
-        JSON.stringify(data, null, 2) +
-        "\n\n完整連線耗時：" + seconds + " 秒";
+        "POST 連線成功！\n\n" +
+        "接收資料筆數：" + data.data.length + " 筆\n" +
+        "資料大小：" + mb + " MB\n" +
+        "後端處理耗時：" + data.serverMs + " 毫秒\n" +
+        "完整載入耗時：" + seconds + " 秒";
     })
     .catch(err => {
-      result.textContent = "連線失敗：" + err.message;
+      result.textContent = "測試失敗：" + err.message;
     });
   </script>
 </body>
