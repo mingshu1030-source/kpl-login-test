@@ -738,6 +738,7 @@ function renderDetail(){
 '<p class="hint" style="margin:8px 0 0">可存放 Word（.docx）、PDF 或其他檔案，單檔上限 6 MB。</p>'+
 '<input type="file" id="upFile" hidden></section>'+
 
+   '<section class="card"><h2>串連案件</h2><div id="groupsBox"></div></section>'+
    '<section class="card"><h2 id="sameTitle">此議員的其他題目</h2><div id="sameBox"></div></section>';
   fillTitle();setStatus('ok');$('#savestat').textContent='';
   if(S.flash){var fl=S.flash;S.flash=null;fl.forEach(function(id){var el=$('#'+id);if(el)el.classList.add('flash')});setTimeout(function(){fl.forEach(function(id){var el=$('#'+id);if(el)el.classList.remove('flash')})},6000)}
