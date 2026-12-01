@@ -1,9 +1,8 @@
-
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <title>議會題庫 API 效能測試</title>
+  <title>議會題庫｜正式資料連線測試</title>
   <style>
     body {
       font-family: sans-serif;
@@ -18,14 +17,14 @@
   </style>
 </head>
 <body>
-  <h2>議會題庫 API 效能測試 V3</h2>
-  <pre id="result">正在傳輸 1000 筆測試資料...</pre>
+  <h2>議會題庫 API 正式資料測試 V4</h2>
+  <pre id="result">正在讀取題庫資料...</pre>
 
   <script>
     const start = performance.now();
     const result = document.getElementById("result");
 
-    fetch("https://script.google.com/macros/s/AKfycbyez_vGSDOyLrYfmchzzwgJHmRk1LuJ-d74yMcqCuCN30crJsTmVhLBRHkMKnTnd6yD/exec", {
+    fetch("https://script.google.com/macros/s/AKfycbwphsp1YYBeeWVsVuTk8zuCZuvIBXlqTtjsJ-jtaHIdM4WHNOHE3SE5nAxPfeIYLRpo/exec", {
       method: "POST",
       credentials: "omit",
       redirect: "follow",
@@ -33,7 +32,7 @@
         "Content-Type": "text/plain;charset=UTF-8"
       },
       body: JSON.stringify({
-        action: "performanceTest"
+        action: "snapshot"
       })
     })
     .then(r => {
@@ -42,19 +41,18 @@
     })
     .then(raw => {
       const data = JSON.parse(raw);
-      if (!data.ok || !Array.isArray(data.data)) {
-        throw new Error("回傳格式不符");
+      if (!data.ok) {
+        throw new Error(data.error || "讀取失敗");
       }
 
       const seconds = ((performance.now() - start) / 1000).toFixed(3);
-      const mb = (new Blob([raw]).size / 1048576).toFixed(2);
+      const kb = (new Blob([raw]).size / 1024).toFixed(2);
 
       result.textContent =
-        "POST 連線成功！\n\n" +
-        "接收資料筆數：" + data.data.length + " 筆\n" +
-        "資料大小：" + mb + " MB\n" +
-        "後端處理耗時：" + data.serverMs + " 毫秒\n" +
-        "完整載入耗時：" + seconds + " 秒";
+        "正式題庫連線成功！\n\n" +
+        "資料大小：" + kb + " KB\n" +
+        "完整載入耗時：" + seconds + " 秒\n" +
+        "資料欄位：" + Object.keys(data.data || {}).join(", ");
     })
     .catch(err => {
       result.textContent = "測試失敗：" + err.message;
