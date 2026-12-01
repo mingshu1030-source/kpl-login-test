@@ -38,7 +38,7 @@ body:not(.qb-editor) #editor{cursor:default}
 .qb-editor-history summary{font-weight:700;cursor:pointer;padding:6px 0}
 .qb-editor-add{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap}
 .qb-editor-add input{flex:1;min-width:220px;padding:9px;border:1px solid #bbb;border-radius:6px}
-</style></head><body>
+</style><style>#foot,#bkExport,#bkImport,[data-act="settings"],[data-act="tmove"],[data-act="gadd"],[data-act="gjoin"],.addgrp,[data-gname]{display:none!important}</style></head><body>
 <title>議會題庫</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -312,12 +312,30 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
-// GitHub Pages read-only transport, explicit allowlist.
+// GitHub Pages API transport, explicit allowlist.
 (function(){
  const endpoint='https://script.google.com/macros/s/AKfycbwphsp1YYBeeWVsVuTk8zuCZuvIBXlqTtjsJ-jtaHIdM4WHNOHE3SE5nAxPfeIYLRpo/exec';
- const actions={qbGetMyPermissions:idToken=>({action:'getMyPermissions',idToken}),qbCloudSnapshot:()=>({action:'snapshot'}),qbCloudVersionHtml:(caseId,versionId)=>({action:'versionHtml',caseId,versionId})};
+ const actions={
+  qbGetMyPermissions:(idToken)=>({action:'getMyPermissions',idToken}),
+  qbCloudSnapshot:()=>({action:'snapshot'}),
+  qbCloudVersionHtml:(caseId,versionId)=>({action:'versionHtml',caseId,versionId}),
+  qbEditorSyncCase:(idToken,input)=>({action:'editorSyncCase',idToken,input}),
+  qbEditorUploadOriginal:(idToken,payload)=>({action:'editorUploadOriginal',idToken,payload}),
+  qbEditorDeleteCase:(idToken,caseId)=>({action:'editorDeleteCase',idToken,caseId}),
+  qbEditorDeleteVersion:(idToken,caseId,versionId)=>({action:'editorDeleteVersion',idToken,caseId,versionId}),
+  qbEditorDeleteOriginal:(idToken,caseId,fileId)=>({action:'editorDeleteOriginal',idToken,caseId,fileId}),
+  qbDownloadOriginalFile:(idToken,caseId,fileId)=>({action:'downloadOriginalFile',idToken,caseId,fileId}),
+  qbOwnerRestoreDeletedCase:(idToken,caseId)=>({action:'ownerRestoreDeletedCase',idToken,caseId}),
+  qbOwnerListEditors:(idToken)=>({action:'ownerListEditors',idToken}),
+  qbOwnerAddEditor:(idToken,email,note)=>({action:'ownerAddEditor',idToken,email,note}),
+  qbOwnerSetEditorEnabled:(idToken,email,enabled)=>({action:'ownerSetEditorEnabled',idToken,email,enabled}),
+  qbOwnerRenameEditor:(idToken,oldEmail,newEmail)=>({action:'ownerRenameEditor',idToken,oldEmail,newEmail}),
+  qbOwnerDeleteEditor:(idToken,email)=>({action:'ownerDeleteEditor',idToken,email}),
+  qbOwnerUpdateEditor:(idToken,oldEmail,newEmail,note)=>({action:'ownerUpdateEditor',idToken,oldEmail,newEmail,note}),
+  qbRequireOwnerForBackup:(idToken)=>({action:'requireOwnerForBackup',idToken})
+ };
  async function call(method,args){
-  if(!Object.prototype.hasOwnProperty.call(actions,method))throw new Error('獨立前端測試階段：目前僅開放瀏覽與搜尋');
+  if(!Object.prototype.hasOwnProperty.call(actions,method))throw new Error('此操作尚未串接');
   const r=await fetch(endpoint,{method:'POST',credentials:'omit',redirect:'follow',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(actions[method](...args))});
   if(!r.ok)throw new Error('HTTP '+r.status);
   const j=await r.json(); if(!j.ok)throw new Error(j.error||'API 讀取失敗'); return j.data;
@@ -469,7 +487,7 @@ var Store={mode:'cloud',mem:{},watchers:{},cloudIds:new Set(),
   async put(coll,id,obj){
     if(coll!=='cases')throw new Error('此類資料的雲端寫入尚未開放');
     if(!qbEditorToken)throw new Error('請先以 Owner／Editor 登入');
-    if(!String(obj.subject||'').trim() || !(obj.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()}))return; // 保留空白草稿於畫面；有題目與答覆才雲端儲存
+    if(!String(obj.subject||'').trim() || (!this.cloudIds.has(String(id)) && !(obj.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()})))throw new Error('草稿尚未填妥題目及答覆'); // 保留空白草稿於畫面；有題目與答覆才雲端儲存
     var data=JSON.parse(JSON.stringify(obj));
     data.versions=(obj.versions||[]).map(function(v){
       return {id:v.id,label:v.label,at:v.at,html:(v._lazyHtml&&!v._htmlLoaded)?null:v.html};
@@ -771,7 +789,7 @@ var scheduleVersionMeta=debounce(function(){var c=curCase();if(!c)return;saveCas
 function loadEditor(){
   var c=curCase(),v=curVer(c);editor=$('#editor');
   if(!c||!v||!editor)return;
-  editor.contentEditable=qbEditorToken?"true":"false";
+  editor.contentEditable="false";
   if(v._lazyHtml && !v._htmlLoaded){
     var caseId=c.id, versionId=v.id, target=editor;
     target.textContent='正在讀取這個版本的答覆內容…';
@@ -779,7 +797,7 @@ function loadEditor(){
       v.html=String(html||'');v._htmlLoaded=true;
       reindex(c);
       if(S.detailId===caseId && curVer(curCase()).id===versionId && document.querySelector('#editor')===target){
-        target.innerHTML=sanitize(v.html);
+        target.innerHTML=sanitize(v.html);target.contentEditable=qbEditorToken?"true":"false";
       }
     }).withFailureHandler(function(err){
       if(S.detailId===caseId && curVer(curCase()).id===versionId && document.querySelector('#editor')===target){
@@ -793,7 +811,7 @@ function loadEditor(){
 }
 var dirtyEditor=false;
 function flushEditor(){
-  if(!editor||!S.detailId||!dirtyEditor)return;
+  if(!qbEditorToken||!editor||!S.detailId||!dirtyEditor)return;
   var c=curCase();if(!c)return;var v=curVer(c);if(!v)return;
   v.html=sanitize(editor.innerHTML);dirtyEditor=false;saveCase(c);
 }
@@ -979,10 +997,10 @@ async function readFileChunks(f){
   var parts=[];for(var i=0;i<f.n;i++){var d=await Store.get('filechunks',f.id+'_'+i);if(!d)throw new Error('missing chunk');parts.push(d.d)}
   var bin=atob(parts.join('')),u=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);return u;
 }
-async function storeOriginal(file){
+async function storeOriginal(file,caseOverride){
   if(!qbEditorToken)throw new Error('請先以編輯者登入');
   if(file.size>6*1024*1024)throw new Error('附件超過 6 MB');
-  var c=curCase();if(!c)throw new Error('找不到目前題目');
+  var c=caseOverride||curCase();if(!c)throw new Error('找不到目前題目');
   var fid=uid('f');
   var result=await qbServerCall('qbEditorUploadOriginal',qbEditorToken,{
     caseId:c.id,fileId:fid,name:file.name,mimeType:file.type||'application/octet-stream',
@@ -1289,7 +1307,7 @@ document.addEventListener('dragend',function(){dragKey=null;clearDrop();$$('.tca
 function fmtStamp(iso){var d=new Date(iso);if(isNaN(d))return '';var p=function(n){return String(n).padStart(2,'0')};return (d.getFullYear()-1911)+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())}
 function qbUpdateBackupVisibility(){
   var foot=document.getElementById('foot');
-  if(foot)foot.hidden=!qbOwnerVerified;
+  if(foot)foot.hidden=true; // local-only backup is not a complete cloud backup
   var editorsBtn=document.getElementById('qbOwnerEditorsBtn');
   if(editorsBtn)editorsBtn.hidden=!qbOwnerVerified;
 }
@@ -1792,6 +1810,7 @@ async function onImportDocx(e){
   }catch(err){console.warn(err);toast('匯入失敗：'+(err.message||err)+'（僅支援 .docx）')}
 }
 async function onBatch(e){
+  if(!qbEditorToken){e.target.value='';return;}
   var files=Array.prototype.slice.call(e.target.files).filter(function(f){return /\.docx$/i.test(f.name)});e.target.value='';
   if(!files.length){toast('請選擇 .docx 檔案');return}
   if(typeof JSZip==='undefined'){toast('匯入元件尚未載入');return}
@@ -1804,7 +1823,7 @@ async function onBatch(e){
       var html=await docxToHtml(await f.arrayBuffer()),meta=extractMeta(html);
       var c={id:uid('c'),topic:'',noticeDate:'',councilor:meta.councilor||'',qDate:meta.qDate||'',session:meta.session||defSess,subject:meta.subject||'',type:meta.type||TYPES[0],keywords:[],notes:'',updatedAt:today(),
         versions:[{id:uid('v'),label:'匯入 '+f.name.replace(/\.docx$/i,'').slice(0,14),html:html,at:today()}],files:[]};
-      if(f.size<=6*1024*1024){try{c.files=[await storeOriginal(f)]}catch(x){console.warn(x)}}
+      if(f.size<=6*1024*1024){try{c.files=[await storeOriginal(f,c)]}catch(x){console.warn(x)}}
       c.keywords=extractKeywords(c.subject,htmlToText(html));
       var warn=[];
       if(!meta.type)warn.push('沒辨識到表單類型，已預設為「'+c.type+'」');
@@ -1833,7 +1852,7 @@ async function qbEnableEditing(){
   try{
     var token=qbEditorToken||await qbLoginOnce();
     var info=await qbServerCall('qbGetMyPermissions',token);
-    if(!info||!info.permissions||!info.permissions.edit)throw new Error('目前登入帳號沒有 Editor／Owner 權限');
+    if(!info||!info.permissions||!info.permissions.edit){qbUpdateEditorButtons();toast('已登入讀者模式，可下載原始 Word');return false;}
     qbEditorToken=token;qbOwnerVerified=info.role==='owner';qbUpdateBackupVisibility();document.body.classList.add('qb-editor');qbUpdateEditorButtons();
     try{sessionStorage.setItem('kpl-qb-editor-token',token)}catch(e){}
     var banner=document.getElementById('qbEditBanner');
@@ -1902,13 +1921,14 @@ function deleteCase(btn){
   });
 }
 function qbUpdateEditorButtons(){
-  var active=!!qbEditorToken;
+  var active=!!qbLoginToken;
   var login=document.getElementById('qbEditLogin'),logout=document.getElementById('qbEditLogout');
   if(login)login.hidden=active;
   if(logout)logout.hidden=!active;
 }
 function qbLogoutEditor(){
   // 僅清除此題庫的登入狀態，不登出 Google 帳號。
+  flushEditor();
   if(S.saving>0||pending.size>0){toast('尚有資料儲存中，請稍後再登出');return}
   qbEditorToken=null;qbLoginToken=null;qbOwnerVerified=false;qbUpdateBackupVisibility();
   try{sessionStorage.removeItem('kpl-qb-editor-token')}catch(e){}
@@ -2012,6 +2032,7 @@ document.addEventListener('click',function(e){
     return;
   }
   var a=t.dataset.act,d=t.dataset;
+  if(['settings','msave','mauto','tmove','gadd','gjoin','gremove','gdel','bkgo'].indexOf(a)>=0)return;
   if(!document.body.classList.contains('qb-editor')){
   if(['delcase','vnew','vadd','vdel','importdocx','upload','fadd','fdel','gadd','gremove','gdel','gjoin','tmove','bkgo'].indexOf(a)>=0){
     return;
@@ -2067,11 +2088,7 @@ document.addEventListener('visibilitychange',function(){if(document.hidden)flush
 window.addEventListener('hashchange',route);
 window.addEventListener('beforeunload',flushEditor);
 $('#newCase').addEventListener('click',newCase);
-$('#qbEditLogin').textContent='Google 登入測試';
-$('#qbEditLogin').addEventListener('click',async function(){
- try{var token=await qbLoginOnce();var info=await qbServerCall('qbGetMyPermissions',token);alert('Google 登入成功\n帳號：'+info.email+'\n角色：'+info.role+'\n本階段僅驗證登入，尚未開放編輯。');}
- catch(e){qbLoginToken=null;alert('登入失敗：'+(e.message||e));}
-});
+$('#qbEditLogin').addEventListener('click',qbEnableEditing);
 $('#qbEditLogout').addEventListener('click',qbLogoutEditor);
 $('#qbOwnerEditorsBtn').addEventListener('click',qbOpenEditorsPanel);
 $('#batchBtn').addEventListener('click',function(){$('#batchFile').click()});
@@ -2123,7 +2140,8 @@ function updateModebar(){
 async function boot(){
   try{document.execCommand('defaultParagraphSeparator',false,'p')}catch(e){}
   try{await Store.init();}catch(e){S.loadErr=true;route();console.error(e);return;}updateModebar();
-  // Editor session intentionally disabled in read-only test.
+  // Restore session after initial snapshot without blocking list rendering.
+  qbRestoreEditorSession();
   Store.watch('groups',onGroups);Store.watch('meta',onMeta);
   Store.watch('cases',onCases);
   setTimeout(function(){if(!S.ready){S.loadErr=true;route()}},12000);
