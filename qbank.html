@@ -17,7 +17,7 @@ body:not(.qb-editor) .editor-toolbar {
   display:none!important;
 }
 body:not(.qb-editor) #editor{cursor:default}
-#bkImport,[data-act="gdel"],[data-act="gremove"]{display:none!important}
+#bkImport{display:none!important} body:not(.qb-editor) [data-act="gdel"],body:not(.qb-editor) [data-act="gremove"]{display:none!important}
 </style>
 <style>
 /* Owner 權限名單：視覺區隔及固定欄位對齊 */
@@ -38,7 +38,7 @@ body:not(.qb-editor) #editor{cursor:default}
 .qb-editor-history summary{font-weight:700;cursor:pointer;padding:6px 0}
 .qb-editor-add{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap}
 .qb-editor-add input{flex:1;min-width:220px;padding:9px;border:1px solid #bbb;border-radius:6px}
-</style><style>#foot,#bkExport,#bkImport,[data-act="settings"],[data-act="tmove"],[data-act="gadd"],[data-act="gjoin"],.addgrp,[data-gname]{display:none!important}</style></head><body>
+</style><style>#foot,#bkExport,#bkImport{display:none!important} body:not(.qb-editor) [data-act="settings"],body:not(.qb-editor) [data-act="tmove"],body:not(.qb-editor) [data-act="gadd"],body:not(.qb-editor) [data-act="gjoin"],body:not(.qb-editor) [data-act="gpick"],body:not(.qb-editor) .addgrp,body:not(.qb-editor) .grip{display:none!important} body:not(.qb-editor) [data-gname]{pointer-events:none}</style></head><body>
 <title>議會題庫</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -316,6 +316,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 (function(){
  const endpoint='https://script.google.com/macros/s/AKfycbwphsp1YYBeeWVsVuTk8zuCZuvIBXlqTtjsJ-jtaHIdM4WHNOHE3SE5nAxPfeIYLRpo/exec';
  const actions={
+  qbSaveConfiguration:(idToken,key,value)=>({action:"saveConfiguration",idToken,key,value}),
   qbGetMyPermissions:(idToken)=>({action:'getMyPermissions',idToken}),
   qbCloudSnapshot:()=>({action:'snapshot'}),
   qbCloudVersionHtml:(caseId,versionId)=>({action:'versionHtml',caseId,versionId}),
@@ -485,6 +486,10 @@ var Store={mode:'cloud',mem:{},watchers:{},cloudIds:new Set(),
   },
   async get(coll,id){return clone((this.mem[coll]||{})[id]||null)},
   async put(coll,id,obj){
+    if(coll==='groups'||coll==='meta'){
+      if(!qbEditorToken||qbTokenRemaining(qbEditorToken)<=0)throw new Error('登入憑證已到期');
+      await qbServerCall('qbSaveConfiguration',qbEditorToken,coll==='groups'?'originalGroups':'originalSettings',obj.value);return;
+    }
     if(coll!=='cases')throw new Error('此類資料的雲端寫入尚未開放');
     if(!qbEditorToken||qbTokenRemaining(qbEditorToken)<=0)throw new Error('登入憑證已到期，請重新登入');
     if(!String(obj.subject||'').trim() || (!this.cloudIds.has(String(id)) && !(obj.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()})))throw new Error('草稿尚未填妥題目及答覆'); // 保留空白草稿於畫面；有題目與答覆才雲端儲存
@@ -508,7 +513,7 @@ var editor=null;
 /* ───────── 寫入（逐筆序列化、合併） ───────── */
 var queues=new Map(),pending=new Map(),failedSaves=new Map();
 function qbIncomplete(c){return !String(c.subject||'').trim() || (!Store.cloudIds.has(String(c.id)) && !(c.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()}));}
-function qbCanSort(){return false;} // 排序尚無雲端寫入入口，暫停所有角色的排序操作。
+function qbCanSort(){return !!qbEditorToken&&document.body.classList.contains('qb-editor');} // 排序尚無雲端寫入入口，暫停所有角色的排序操作。
 function setStatus(kind){
   var el=$('#savestat');if(!el)return;
   el.className='status'+(kind==='err'?' err':'');
@@ -528,8 +533,9 @@ function persist(coll,obj){
   queues.set(key,p);return p;
 }
 function saveCase(c,touch){if(touch!==false)c.updatedAt=today();persist('cases',c);reindex(c)}
-function saveGroup(g){g.updatedAt=today();persist('groups',g)}
-function saveSettings(){persist('meta',Object.assign({id:'settings'},S.settings))}
+function saveGroups(){return persist('groups',{id:'all',value:clone(Array.from(S.groups.values()))})}
+function saveGroup(g){g.updatedAt=today();return saveGroups()}
+function saveSettings(){return persist('meta',{id:'settings',value:clone(S.settings)})}
 
 /* ───────── 索引與搜尋 ───────── */
 function reindex(c){
@@ -1188,6 +1194,7 @@ function renderGroupsBox(){
   S.groups.forEach(function(g){if((g.caseIds||[]).indexOf(c.id)<0)others.push(g)});
   box.innerHTML=(mine.length?mine.map(function(g){return groupCard(g,c.id)}).join(''):'<p class="hint" style="margin:0 0 12px">這個題目還沒有串連任何案件。可以把不同議員、相關的題目放進同一個群組。</p>')+
     '<div class="addgrp"><select id="gsel" aria-label="加入群組">'+(others.map(function(g){return '<option value="'+g.id+'">加入：'+esc(g.name)+'</option>'}).join(''))+'<option value="__new">建立新群組…</option></select><input type="text" id="gnew" placeholder="新群組名稱（例：圖書館 24 小時開放）"><button type="button" class="btn" data-act="gjoin">加入群組</button></div>';
+  box.querySelectorAll('[data-gname]').forEach(function(el){el.readOnly=!qbCanSort()});
   var sel=$('#gsel'),inp=$('#gnew');
   var sync=function(){inp.hidden=sel.value!=='__new'};sel.addEventListener('change',sync);sync();
   if(S.gPicker){var gs=$('#gsearch');if(gs){gs.focus();gs.setSelectionRange(gs.value.length,gs.value.length)}}
@@ -1933,6 +1940,7 @@ function qbUpdateEditorButtons(){
   var login=document.getElementById('qbEditLogin'),logout=document.getElementById('qbEditLogout');
   if(login)login.hidden=active;
   if(logout)logout.hidden=!active;
+  if(S.ready&&routeName()==='topics'&&$('#topicList'))renderTopicList();
 }
 function qbLogoutEditor(){
   // 僅清除此題庫的登入狀態，不登出 Google 帳號。
@@ -2040,7 +2048,8 @@ document.addEventListener('click',function(e){
     return;
   }
   var a=t.dataset.act,d=t.dataset;
-  if(['settings','msave','mauto','tmove','gadd','gjoin','gremove','gdel','bkgo'].indexOf(a)>=0)return;
+  if(a==='bkgo')return;
+  if(['settings','msave','mauto','tmove','gadd','gjoin','gremove','gdel','gpick'].includes(a)&&!qbCanSort())return;
   if(!document.body.classList.contains('qb-editor')){
   if(['delcase','vnew','vadd','vdel','importdocx','upload','fadd','fdel','gadd','gremove','gdel','gjoin','tmove','bkgo'].indexOf(a)>=0){
     return;
@@ -2066,8 +2075,8 @@ document.addEventListener('click',function(e){
     case 'fdel':deleteFile(t,d.v);break;
     case 'gpick':S.gPicker=d.g||null;S.gq='';refreshGroups();break;
     case 'gadd':addToGroup(d.g,d.c);refreshGroups();break;
-    case 'gremove':{var g=S.groups.get(d.g);if(g){g.caseIds=g.caseIds.filter(function(x){return x!==d.c});if(!g.caseIds.length){S.groups.delete(g.id);Store.del('groups',g.id).catch(function(){})}else saveGroup(g);refreshGroups();if(S.detailId)renderSame()}break}
-    case 'gdel':armed(t,'確定解散？',function(){S.groups.delete(d.g);Store.del('groups',d.g).catch(function(){});if(S.gPicker===d.g)S.gPicker=null;refreshGroups()});break;
+    case 'gremove':{var g=S.groups.get(d.g);if(g){g.caseIds=g.caseIds.filter(function(x){return x!==d.c});if(!g.caseIds.length){S.groups.delete(g.id);saveGroups()}else saveGroup(g);refreshGroups();if(S.detailId)renderSame()}break}
+    case 'gdel':armed(t,'確定解散？',function(){S.groups.delete(d.g);saveGroups();if(S.gPicker===d.g)S.gPicker=null;refreshGroups()});break;
     case 'gjoin':{
       var c=curCase(),sel=$('#gsel').value;
       if(sel==='__new'){
@@ -2085,7 +2094,7 @@ document.addEventListener('click',function(e){
 });
 document.addEventListener('input',function(e){
   if(e.target.id==='gsearch'){S.gq=e.target.value;refreshGroups()}
-  else if(e.target.dataset&&e.target.dataset.gname){
+  else if(e.target.dataset&&e.target.dataset.gname&&qbCanSort()){
     var g=S.groups.get(e.target.dataset.gname);if(g){g.name=e.target.value;debouncedGroupSave(g)}
   }
 });
