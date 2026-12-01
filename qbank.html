@@ -315,7 +315,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 // GitHub Pages read-only transport, explicit allowlist.
 (function(){
  const endpoint='https://script.google.com/macros/s/AKfycbwphsp1YYBeeWVsVuTk8zuCZuvIBXlqTtjsJ-jtaHIdM4WHNOHE3SE5nAxPfeIYLRpo/exec';
- const actions={qbCloudSnapshot:()=>({action:'snapshot'}),qbCloudVersionHtml:(caseId,versionId)=>({action:'versionHtml',caseId,versionId})};
+ const actions={qbGetMyPermissions:idToken=>({action:'getMyPermissions',idToken}),qbCloudSnapshot:()=>({action:'snapshot'}),qbCloudVersionHtml:(caseId,versionId)=>({action:'versionHtml',caseId,versionId})};
  async function call(method,args){
   if(!Object.prototype.hasOwnProperty.call(actions,method))throw new Error('獨立前端測試階段：目前僅開放瀏覽與搜尋');
   const r=await fetch(endpoint,{method:'POST',credentials:'omit',redirect:'follow',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(actions[method](...args))});
@@ -326,7 +326,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
  window.google={script:{run:runner()}};
 })();
 </script>
-<style>#qbEditLogin{display:none!important}</style>
+
 <script>
 (function(){
 'use strict';
@@ -2067,7 +2067,11 @@ document.addEventListener('visibilitychange',function(){if(document.hidden)flush
 window.addEventListener('hashchange',route);
 window.addEventListener('beforeunload',flushEditor);
 $('#newCase').addEventListener('click',newCase);
-$('#qbEditLogin').addEventListener('click',qbEnableEditing);
+$('#qbEditLogin').textContent='Google 登入測試';
+$('#qbEditLogin').addEventListener('click',async function(){
+ try{var token=await qbLoginOnce();var info=await qbServerCall('qbGetMyPermissions',token);alert('Google 登入成功\n帳號：'+info.email+'\n角色：'+info.role+'\n本階段僅驗證登入，尚未開放編輯。');}
+ catch(e){qbLoginToken=null;alert('登入失敗：'+(e.message||e));}
+});
 $('#qbEditLogout').addEventListener('click',qbLogoutEditor);
 $('#qbOwnerEditorsBtn').addEventListener('click',qbOpenEditorsPanel);
 $('#batchBtn').addEventListener('click',function(){$('#batchFile').click()});
