@@ -435,6 +435,11 @@ function cleanInto(src,dst){
     }
     if(n.nodeType!==1)continue;
     var tag=n.tagName;
+    if(tag==='IMG'){
+      var u=n.getAttribute('src')||'';
+      if(/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(u)&&u.length<400000){var im=document.createElement('img');im.src=u;im.style.maxWidth='100%';im.style.height='auto';dst.appendChild(im)}
+      continue;
+    }
     if(DROPTAGS[tag])continue;
     if(UNWRAP[tag]||!OKTAGS[tag]){cleanInto(n,dst);continue;}
     var nt=tag==='STRONG'?'B':tag==='EM'?'I':(tag==='STRIKE'||tag==='DEL')?'S':tag==='FONT'?'SPAN':tag;
@@ -492,7 +497,7 @@ var Store={mode:'cloud',mem:{},watchers:{},cloudIds:new Set(),
     }
     if(coll!=='cases')throw new Error('此類資料的雲端寫入尚未開放');
     if(!qbEditorToken||qbTokenRemaining(qbEditorToken)<=0)throw new Error('登入憑證已到期，請重新登入');
-    if(!String(obj.subject||'').trim() || (!this.cloudIds.has(String(id)) && !(obj.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()})))throw new Error('草稿尚未填妥題目及答覆'); // 保留空白草稿於畫面；有題目與答覆才雲端儲存
+    if(!String(obj.subject||'').trim() || (!this.cloudIds.has(String(id)) && !(obj.versions||[]).some(function(v){return v.html&&(htmlToText(v.html).trim()||/<img\b/i.test(v.html))})))throw new Error('草稿尚未填妥題目及答覆'); // 保留空白草稿於畫面；有題目與答覆才雲端儲存
     var data=JSON.parse(JSON.stringify(obj));
     data.versions=(obj.versions||[]).map(function(v){
       return {id:v.id,label:v.label,at:v.at,html:(v._lazyHtml&&!v._htmlLoaded)?null:v.html};
@@ -512,7 +517,7 @@ var editor=null;
 
 /* ───────── 寫入（逐筆序列化、合併） ───────── */
 var queues=new Map(),pending=new Map(),failedSaves=new Map();
-function qbIncomplete(c){return !String(c.subject||'').trim() || (!Store.cloudIds.has(String(c.id)) && !(c.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()}));}
+function qbIncomplete(c){return !String(c.subject||'').trim() || (!Store.cloudIds.has(String(c.id)) && !(c.versions||[]).some(function(v){return v.html&&(htmlToText(v.html).trim()||/<img\b/i.test(v.html))}));}
 function qbCanSort(){return !!qbEditorToken&&document.body.classList.contains('qb-editor');} // 排序尚無雲端寫入入口，暫停所有角色的排序操作。
 function setStatus(kind){
   var el=$('#savestat');if(!el)return;
@@ -886,12 +891,20 @@ function bindDetail(){
       if(!nx){var tr=td.parentNode;var cnt=tr.children.length;var nr=mkRow(cnt);tr.parentNode.insertBefore(nr,tr.nextSibling);nx=nr.firstElementChild;dirtyEditor=true;scheduleEditorSave()}
       var rg=document.createRange();rg.selectNodeContents(nx);rg.collapse(true);var s=window.getSelection();s.removeAllRanges();s.addRange(rg)}}
   });
-  editor.addEventListener('paste',function(e){
+  editor.addEventListener('paste',async function(e){
     e.preventDefault();
     var cd=e.clipboardData||window.clipboardData;if(!cd)return;
+    if(!qbEditorToken)return;
     var html=cd.getData('text/html'),txt=cd.getData('text/plain'),ins;
+    var ed=editor,sel=window.getSelection(),range=sel.rangeCount?sel.getRangeAt(0).cloneRange():null;
+    var files=Array.from(cd.items||[]).filter(function(x){return x.kind==='file'&&/^image\//.test(x.type)}).map(function(x){return x.getAsFile()}).filter(Boolean);
+    var imgs=[];try{for(var file of files)imgs.push(await qbCompressImage(file));}catch(err){toast('圖片無法貼上');return;}
+    if(ed!==editor||!ed.isConnected||!qbEditorToken)return;
     if(html){var m=html.match(/<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i);if(m)html=m[1];ins=sanitize(html)}
     else ins=txt.split(/\r?\n/).map(function(l){return '<p>'+(l?esc(l):'<br>')+'</p>'}).join('');
+    if(imgs.length&&!/<img\b/i.test(ins))ins+=imgs.map(function(u){return '<p><img src="'+u+'"></p>'}).join('');
+    if(ed.innerHTML.length+ins.length>1900000){toast('版本容量不足，請減少圖片');return;}
+    ed.focus();if(range&&ed.contains(range.commonAncestorContainer)){sel.removeAllRanges();sel.addRange(range);}
     document.execCommand('insertHTML',false,ins);
     dirtyEditor=true;scheduleEditorSave();
   });
@@ -1441,6 +1454,7 @@ function paraXml(runs,ctx,force){
   return '<w:p>'+ppr+pre+runs.join('')+'</w:p>';
 }
 var BLOCKTAGS={P:1,DIV:1,H1:1,H2:1,H3:1,H4:1,BLOCKQUOTE:1};
+var qbExportImages=[];
 function walkXml(nodes,fmt,ctx){
   var out='',cur=[];
   function flush(){if(cur.length)out+=paraXml(cur,ctx);cur=[]}
@@ -1451,6 +1465,11 @@ function walkXml(nodes,fmt,ctx){
     }
     if(n.nodeType!==1)return;
     var tag=n.tagName;
+    if(tag==='IMG'){
+      var u=n.getAttribute('src')||'',idx=qbExportImages.findIndex(function(x){return x.src===u});if(idx<0)return;
+      var im=qbExportImages[idx],id=idx+2,w=Math.min(im.w*9525,(ctx.tw||9638)*635),h=Math.round(w*im.h/im.w);w=Math.round(w);
+      cur.push('<w:r><w:drawing><wp:inline><wp:extent cx="'+w+'" cy="'+h+'"/><wp:docPr id="'+id+'" name="Picture '+id+'"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="'+id+'" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId'+id+'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+w+'" cy="'+h+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>');return;
+    }
     if(tag==='BR'){cur.push('<w:r><w:br/></w:r>');return}
     if(tag==='TABLE'){flush();out+=tableXml(n,ctx.tw||9638);var nx=n.nextElementSibling;if(nx&&nx.tagName==='TABLE')out+='<w:p/>';return}
     if(tag==='UL'||tag==='OL'){
@@ -1542,8 +1561,11 @@ function headerXml(c){
 }
 async function buildDocx(html,c,withHeader){
   var doc=new DOMParser().parseFromString('<body>'+sanitize(html),'text/html');
+  var images=[];for(var el of Array.from(doc.querySelectorAll('img'))){var src=el.getAttribute('src');if(images.some(function(x){return x.src===src}))continue;var im=new Image();im.src=src;await im.decode();images.push({src:src,w:im.width,h:im.height,ext:src.startsWith('data:image/png')?'png':'jpeg'});}
+  qbExportImages=images;
   var body=(withHeader&&c?headerXml(c):'')+walkXml(doc.body.childNodes,{},{});
   if(!body||/<\/w:tbl>$/.test(body))body+='<w:p/>';
+  qbExportImages=[];
   var NS='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   var z=new JSZip();
   z.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
@@ -1551,7 +1573,12 @@ async function buildDocx(html,c,withHeader){
   z.file('word/_rels/document.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
   z.file('word/styles.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles '+NS+'><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="標楷體" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-TW"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>');
   z.file('word/document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document '+NS+'><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>');
-  return z.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'});
+  if(images.length){
+    var ct=await z.file('[Content_Types].xml').async('string');z.file('[Content_Types].xml',ct.replace('</Types>','<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/></Types>'));
+    var rels=await z.file('word/_rels/document.xml.rels').async('string');var extra='';images.forEach(function(im,i){var name='image'+(i+2)+'.'+im.ext;z.file('word/media/'+name,im.src.split(',')[1],{base64:true});extra+='<Relationship Id="rId'+(i+2)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/'+name+'"/>';});z.file('word/_rels/document.xml.rels',rels.replace('</Relationships>',extra+'</Relationships>'));
+    var dx=await z.file('word/document.xml').async('string');z.file('word/document.xml',dx.replace('<w:document ','<w:document xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '));
+  }
+  return z.generateAsync({type:'blob' ,mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',compression:'DEFLATE'});
 }
 async function exportWord(){
   var c=curCase(),v=curVer(c);if(!c||!v)return;
@@ -1572,10 +1599,23 @@ var HLMAP={yellow:'FFFF00',green:'00FF00',cyan:'00FFFF',magenta:'FF00FF',blue:'0
 function wch(el,name){for(var i=0;i<el.children.length;i++){var c=el.children[i];if(c.namespaceURI===WNS&&c.localName===name)return c}return null}
 function wval(el){return el?(el.getAttributeNS(WNS,'val')||el.getAttribute('w:val')):null}
 function wOn(el){if(!el)return false;var v=wval(el);return !(v==='0'||v==='false'||v==='none')}
+async function qbCompressImage(blob){
+  var url=URL.createObjectURL(blob);
+  try{var im=new Image();im.src=url;await im.decode();var scale=Math.min(1,1200/Math.max(im.width,im.height));var cv=document.createElement('canvas');
+    for(var i=0;i<7;i++){cv.width=Math.max(1,Math.round(im.width*scale));cv.height=Math.max(1,Math.round(im.height*scale));var ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.drawImage(im,0,0,cv.width,cv.height);var data=cv.toDataURL('image/jpeg',0.78);if(data.length<350000)return data;scale*=0.75;}
+    throw new Error('圖片過大');
+  }finally{URL.revokeObjectURL(url)}
+}
 async function docxToHtml(buf){
   var zip=await JSZip.loadAsync(buf);
   var f=zip.file('word/document.xml');if(!f)throw new Error('不是有效的 .docx 檔案');
   var xml=new DOMParser().parseFromString(await f.async('string'),'application/xml');
+  var imageMap={};var rel=zip.file('word/_rels/document.xml.rels');
+  if(rel){var rx=new DOMParser().parseFromString(await rel.async('string'),'application/xml');for(var rr of Array.from(rx.getElementsByTagNameNS('*','Relationship'))){
+    if(!/\/image$/.test(rr.getAttribute('Type')||'')||rr.getAttribute('TargetMode')==='External')continue;
+    var target=rr.getAttribute('Target')||'';var path=target.startsWith('/')?target.slice(1):'word/'+target;var entry=zip.file(path);if(!entry||! /\.(png|jpe?g|gif|bmp|webp)$/i.test(path))continue;
+    try{imageMap[rr.getAttribute('Id')]=await qbCompressImage(await entry.async('blob'))}catch(e){console.warn(e);toast('部分圖片無法匯入，請參閱原始 Word')}
+  }}
   var numFmt={};
   var nf=zip.file('word/numbering.xml');
   if(nf){
@@ -1608,6 +1648,10 @@ async function docxToHtml(buf){
     for(var i=0;i<r.children.length;i++){
       var c=r.children[i];if(c.namespaceURI!==WNS)continue;
       if(c.localName==='t')txt+=esc(c.textContent);
+      else if(c.localName==='drawing'||c.localName==='pict'){
+        var refs=Array.from(c.getElementsByTagNameNS('*','blip')).concat(Array.from(c.getElementsByTagNameNS('*','imagedata')));
+        refs.forEach(function(b){var ns='http://schemas.openxmlformats.org/officeDocument/2006/relationships';var u=imageMap[b.getAttributeNS(ns,'embed')||b.getAttributeNS(ns,'id')];if(u)txt+='<img src="'+u+'">';});
+      }
       else if(c.localName==='tab')txt+='&emsp;';
       else if(c.localName==='br'||c.localName==='cr')txt+='<br>';
     }
@@ -1702,7 +1746,7 @@ async function docxToHtml(buf){
     return h;
   }
   var body=xml.getElementsByTagNameNS(WNS,'body')[0];
-  return sanitize(blockHtml(body));
+  var result=sanitize(blockHtml(body));if(result.length>1900000)throw new Error('圖片及文字超過版本容量，請減少圖片後再匯入');return result;
 }
 /* 關鍵字提取：題庫已有的關鍵字 + 內建圖書館用語 + 題目斷詞 + 內文高頻詞 */
 var BASE_TERMS=['微型圖書館','微型閱讀空間','智慧圖書館','自助借還書機','24小時','借閱證','借閱APP','電子書','行動圖書館','行動書車','閱讀推廣','親子共讀','繪本','樂齡','青少年','兒童','館藏','圖書採購','新書','耐震補強','耐震','消防','無障礙','夜間開放','開放時間','志工','數位落差','數位','台語','客語','原住民','新住民','多元文化','跨縣市借閱','一證通','自動化系統','漫畫','自習','自修','閱覽','預約','續借','逾期','罰款','借閱','APP','BOT','ESG','AI','分館','總館','社區','學校','偏鄉','圖書館','閱讀','參考資料','遷建','改建','新建','修繕','裝修','預算','人力','館員','推廣活動','展覽','講座','親子','書香城市','數位資源','資訊系統','國資圖'];
