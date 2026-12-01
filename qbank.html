@@ -507,19 +507,22 @@ var editor=null;
 
 /* ───────── 寫入（逐筆序列化、合併） ───────── */
 var queues=new Map(),pending=new Map(),failedSaves=new Map();
+function qbIncomplete(c){return !String(c.subject||'').trim() || (!Store.cloudIds.has(String(c.id)) && !(c.versions||[]).some(function(v){return v.html&&htmlToText(v.html).trim()}));}
+function qbCanSort(){return false;} // 排序尚無雲端寫入入口，暫停所有角色的排序操作。
 function setStatus(kind){
   var el=$('#savestat');if(!el)return;
   el.className='status'+(kind==='err'?' err':'');
-  el.textContent=kind==='saving'?'儲存中…':kind==='err'?'儲存失敗，請稍後再試':'已儲存 '+new Date().toTimeString().slice(0,5);
+  el.textContent=kind==='draft'?'尚未完成建檔':kind==='saving'?'儲存中…':kind==='err'?'儲存失敗，請稍後再試':'已儲存 '+new Date().toTimeString().slice(0,5);
 }
 function persist(coll,obj){
+  if(!qbEditorToken)return Promise.resolve();
   var key=coll+'/'+obj.id;pending.set(key,obj);S.saving++;setStatus('saving');
   var prev=queues.get(key)||Promise.resolve();
   var p=prev.then(async function(){
     var o=pending.get(key);
     try{
-      if(o){pending.delete(key);await Store.put(coll,obj.id,o);failedSaves.delete(key);qbSessionNotice();}
-      S.saving--;if(!S.saving)setStatus(failedSaves.size?'err':'ok');
+      if(o){pending.delete(key);if(coll==='cases'&&qbIncomplete(o)){failedSaves.set(key,{coll:coll,obj:o,draft:true});}else{await Store.put(coll,obj.id,o);failedSaves.delete(key);}qbSessionNotice();}
+      S.saving--;if(!S.saving)setStatus(failedSaves.size?(Array.from(failedSaves.values()).every(function(x){return x.draft})?'draft':'err'):'ok');
     }catch(e){console.warn(e);if(o)failedSaves.set(key,{coll:coll,obj:o});S.saving--;setStatus('err');qbSessionNotice();}
   });
   queues.set(key,p);return p;
@@ -1266,14 +1269,15 @@ var cs=map[k].slice().sort(function(a,b){
     var mi=movable.indexOf(k),open=toks.length>0||S.openTopics.has(k);
     var nm=[],seen={};cs.forEach(function(c){namesOf(c).forEach(function(n){if(!seen[n]){seen[n]=1;nm.push(n)}})});
     return '<section class="tcard" data-topic="'+esc(k)+'"><header class="thead">'+
-      (k===NOTOPIC?'':'<button type="button" class="grip" draggable="true" aria-label="拖曳調整順序" title="拖曳調整順序">⠿</button>')+
+      (k===NOTOPIC||!qbCanSort()?'':'<button type="button" class="grip" draggable="true" aria-label="拖曳調整順序" title="拖曳調整順序">⠿</button>')+
       '<h2 class="tt"><button type="button" class="tmain" data-act="ttoggle" data-k="'+esc(k)+'" aria-expanded="'+open+'"><span class="chev" aria-hidden="true">'+(open?'▾':'▸')+'</span><span class="tbox"><span class="tname">'+esc(topicLabel(k))+' <span class="hint">'+cs.length+' 題</span></span>'+
       '<span class="tnames">'+(nm.length?nm.map(function(n){return '<span class="who-chip">'+esc(n)+'</span>'}).join(''):'<span class="hint">（未填議員）</span>')+'</span></span></button></h2>'+
-      (k===NOTOPIC?'':'<button type="button" class="mv" data-act="tmove" data-k="'+esc(k)+'" data-d="-1" aria-label="上移"'+(mi<=0?' disabled':'')+'>↑</button><button type="button" class="mv" data-act="tmove" data-k="'+esc(k)+'" data-d="1" aria-label="下移"'+(mi>=movable.length-1?' disabled':'')+'>↓</button>')+
+      (k===NOTOPIC||!qbCanSort()?'':'<button type="button" class="mv" data-act="tmove" data-k="'+esc(k)+'" data-d="-1" aria-label="上移"'+(mi<=0?' disabled':'')+'>↑</button><button type="button" class="mv" data-act="tmove" data-k="'+esc(k)+'" data-d="1" aria-label="下移"'+(mi>=movable.length-1?' disabled':'')+'>↓</button>')+
       '</header><div class="tbody"'+(open?'':' hidden')+'>'+rows+blocks+'</div></section>';
   }).join('');
 }
 function moveTopic(key,target,after){
+  if(!qbCanSort())return;
   var full=orderedTopics(topicMap(allCasesArr())).filter(function(k){return k!==NOTOPIC});
   var i=full.indexOf(key);if(i<0)return;full.splice(i,1);
   var j=full.indexOf(target);if(j<0)j=full.length;else if(after)j++;
@@ -1281,6 +1285,7 @@ function moveTopic(key,target,after){
   S.settings.topicOrder=full;saveSettings();renderTopicList();
 }
 function moveStep(key,dir){
+  if(!qbCanSort())return;
   var keys=$$('.tcard').map(function(c){return c.dataset.topic}).filter(function(k){return k!==NOTOPIC});
   var i=keys.indexOf(key),j=i+dir;if(i<0||j<0||j>=keys.length)return;
   moveTopic(key,keys[j],dir>0);
@@ -1288,7 +1293,7 @@ function moveStep(key,dir){
 var dragKey=null;
 function clearDrop(){$$('.tcard.drop-before,.tcard.drop-after').forEach(function(c){c.classList.remove('drop-before','drop-after')})}
 document.addEventListener('dragstart',function(e){
-  var g=e.target.closest&&e.target.closest('.grip');if(!g)return;
+  var g=e.target.closest&&e.target.closest('.grip');if(!g)return;if(!qbCanSort()){e.preventDefault();return;}
   var card=g.closest('.tcard');dragKey=card.dataset.topic;
   e.dataTransfer.effectAllowed='move';
   try{e.dataTransfer.setData('text/plain',dragKey);e.dataTransfer.setDragImage(card,24,20)}catch(x){}
@@ -1855,7 +1860,7 @@ async function qbEnableEditing(){
   try{
     var token=qbEditorToken||await qbLoginOnce();
     var info=await qbServerCall('qbGetMyPermissions',token);
-    if(!info||!info.permissions||!info.permissions.edit){qbUpdateEditorButtons();toast('已登入讀者模式，可下載原始 Word');return false;}
+    if(!info||!info.permissions||!info.permissions.edit){qbSessionEmail=info&&info.email||'';qbUpdateEditorButtons();toast('已登入讀者模式，可下載原始 Word');return false;}
     qbSessionEmail=info.email||'';qbEditorToken=token;qbOwnerVerified=info.role==='owner';qbUpdateBackupVisibility();document.body.classList.add('qb-editor');qbUpdateEditorButtons();
     try{sessionStorage.setItem('kpl-qb-editor-token',token)}catch(e){}
     var banner=document.getElementById('qbEditBanner');
@@ -1903,7 +1908,7 @@ function deleteCase(btn){
           // 儲存已完成，必須走有權限驗證的雲端安全刪除。
           isCloud=true;
         }else{
-          pending.delete('cases/'+id);failedSaves.delete('cases/'+id);
+          pending.delete('cases/'+id);failedSaves.delete('cases/'+id);qbSessionNotice();
           delete Store.mem.cases[id];
           S.cases.delete(id);S.idx.delete(id);S.detailId=null;
           dirtyEditor=false;
@@ -1915,7 +1920,7 @@ function deleteCase(btn){
       var result=await qbServerCall('qbEditorDeleteCase',qbEditorToken,id);
       if(!result||!result.ok)throw new Error('雲端沒有確認刪除成功');
       dirtyEditor=false;
-      failedSaves.delete('cases/'+id);Store.cloudIds.delete(String(id));
+      failedSaves.delete('cases/'+id);qbSessionNotice();Store.cloudIds.delete(String(id));
       delete Store.mem.cases[id];
       S.cases.delete(id);S.idx.delete(id);S.detailId=null;
       toast(result.warning||'題目已移出清單，原始檔及歷史答覆保留供復原');
@@ -1933,7 +1938,7 @@ function qbLogoutEditor(){
   // 僅清除此題庫的登入狀態，不登出 Google 帳號。
   flushEditor();
   if(S.saving>0||pending.size>0||failedSaves.size>0){toast('尚有未儲存資料，請先完成儲存');return}
-  qbEditorToken=null;qbLoginToken=null;qbOwnerVerified=false;qbUpdateBackupVisibility();
+  qbEditorToken=null;qbLoginToken=null;qbSessionEmail='';qbOwnerVerified=false;qbUpdateBackupVisibility();qbSessionNotice();
   try{sessionStorage.removeItem('kpl-qb-editor-token')}catch(e){}
   document.body.classList.remove('qb-editor');
   var banner=document.getElementById('qbEditBanner');
@@ -2159,9 +2164,16 @@ function qbSessionNotice(){
   if(!bar)return;
   var token=qbEditorToken||qbLoginToken, left=qbTokenRemaining(token||'');
   var warn=!!token&&left<=300000;
-  bar.hidden=!(warn||failedSaves.size);
+  var items=Array.from(failedSaves.values()), drafts=items.filter(function(x){return x.draft}), errors=items.filter(function(x){return !x.draft});
+  bar.hidden=!(warn||items.length);
   if(bar.hidden)return;
-  document.getElementById('qbSessionMessage').textContent=(warn?(left<=0?'登入憑證已到期，請重新登入。':'登入憑證約 '+Math.ceil(left/60000)+' 分鐘後到期。'):'有資料尚未儲存。')+(failedSaves.size?' 未儲存題目：'+failedSaves.size+' 筆。':'')+' 請勿重新整理或關閉頁面。';
+  var msg=warn?(left<=0?'登入憑證已到期，請重新登入。':'登入憑證約 '+Math.ceil(left/60000)+' 分鐘後到期。'):'';
+  if(drafts.length)msg+=' 內容區不可空白，可點選［從 Word 檔匯入為新版本］進行資料辨識上傳建檔，或直接輸入答覆內容；並請填寫質詢／索資事項。';
+  if(errors.length)msg+=' 雲端儲存失敗，未儲存題目：'+errors.length+' 筆。';
+  if(items.length)msg+=' 請勿重新整理或關閉頁面。';
+  document.getElementById('qbSessionMessage').textContent=msg;
+  var btn=document.getElementById('qbRenewBtn');btn.hidden=!(warn||errors.length);btn.style.display=btn.hidden?'none':'';btn.textContent=warn?'重新登入並重試儲存':'重試儲存';
+
 }
 async function qbRenewSession(){
   if(qbRenewing)return;
@@ -2176,7 +2188,7 @@ async function qbRenewSession(){
     if(old){qbEditorToken=token;qbOwnerVerified=info.role==='owner';sessionStorage.setItem('kpl-qb-editor-token',token);qbUpdateBackupVisibility();}
     qbUpdateEditorButtons();
     await Promise.all(Array.from(queues.values()));
-    var retry=Array.from(failedSaves.values());
+    var retry=Array.from(failedSaves.values()).filter(function(x){return !x.draft;});
     for(var item of retry)await persist(item.coll,item.obj);
     toast(failedSaves.size?'登入已更新，仍有資料未儲存，請確認題目及答覆內容':'登入已更新，未儲存資料已重試');
   }catch(e){qbEditorToken=old;qbLoginToken=oldLogin;toast('重新登入失敗：'+(e.message||e));}
@@ -2186,7 +2198,14 @@ var qbNotice=document.createElement('div');qbNotice.id='qbSessionNotice';qbNotic
 qbNotice.style.cssText='position:sticky;top:0;z-index:999;background:#fff4d6;color:#754800;padding:12px 18px;border-bottom:1px solid #d9b76b;';
 qbNotice.innerHTML='<span id="qbSessionMessage"></span> <button type="button" class="btn" id="qbRenewBtn">重新登入並重試儲存</button>';
 document.body.insertBefore(qbNotice,document.body.firstChild);
-document.getElementById('qbRenewBtn').addEventListener('click',qbRenewSession);
+document.getElementById('qbRenewBtn').addEventListener('click',async function(){
+  var token=qbEditorToken||qbLoginToken;
+  if(token&&qbTokenRemaining(token)<=300000){await qbRenewSession();return;}
+  if(!qbEditorToken)return;
+  flushEditor();await Promise.all(Array.from(queues.values()));
+  for(var item of Array.from(failedSaves.values()))if(!item.draft)await persist(item.coll,item.obj);
+  qbSessionNotice();
+});
 setInterval(qbSessionNotice,15000);
 document.addEventListener('visibilitychange',qbSessionNotice);
 window.addEventListener('beforeunload',function(e){if(failedSaves.size||pending.size||S.saving||dirtyEditor){e.preventDefault();e.returnValue='';}});
