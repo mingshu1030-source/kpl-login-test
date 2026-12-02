@@ -17,7 +17,7 @@ body:not(.qb-editor) .editor-toolbar {
   display:none!important;
 }
 body:not(.qb-editor) #editor{cursor:default}
-#bkImport{display:none!important} body:not(.qb-editor) [data-act="gdel"],body:not(.qb-editor) [data-act="gremove"]{display:none!important}
+body:not(.qb-editor) [data-act="gdel"],body:not(.qb-editor) [data-act="gremove"]{display:none!important}
 </style>
 <style>
 /* Owner 權限名單：視覺區隔及固定欄位對齊 */
@@ -1357,7 +1357,9 @@ async function exportBackup(){
     if(!r||!r.fileId)throw new Error('未取得備份檔案');
     tryLS(function(){localStorage.setItem('qbank2:lastBackup',new Date().toISOString())});updateFoot();
     $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>雲端備份完成</h2><p>共 '+esc(r.count)+' 題，已儲存至 Google Drive。</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/'+encodeURIComponent(r.fileId)+'/view">開啟備份檔／下載</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';
-  }catch(e){toast('備份失敗：'+(e.message||e))}finally{btn.disabled=false;btn.textContent=old}
+  }catch(e){
+    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>尚未收到備份完成確認</h2><p>後端可能仍在執行，請勿立即重複備份。</p><p>訊息：'+esc(e.message||e)+'</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/drive/u/0/search?q='+encodeURIComponent('議會題庫_管理員備份')+'">查找雲端備份資料夾</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';
+  }finally{btn.disabled=false;btn.textContent=old}
 }
 async function onBackupFile(e){
   var f=e.target.files[0];e.target.value='';if(!f)return;
