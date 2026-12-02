@@ -304,7 +304,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   <main id="app"><div class="empty">載入中…</div></main>
   <footer class="foot" id="foot" hidden>
     <div class="fl"><strong>資料備份</strong><span id="bkinfo"></span><span class="hint">備份檔包含所有題目、各版本內容、串連群組、主題順序與已上傳的原始檔。</span></div>
-    <div class="fa"><button class="btn primary" id="bkExport" type="button">匯出備份</button><button class="btn" id="bkImport" type="button">還原檔案檢查</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
+    <div class="fa"><button class="btn primary" id="bkExport" type="button">匯出備份</button><button class="btn" id="bkImport" type="button">還原備份</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
   </footer>
 </div>
 <div id="modal"></div>
@@ -335,7 +335,8 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   qbOwnerUpdateEditor:(idToken,oldEmail,newEmail,note)=>({action:'ownerUpdateEditor',idToken,oldEmail,newEmail,note}),
   qbRequireOwnerForBackup:(idToken)=>({action:'requireOwnerForBackup',idToken}),
   qbOwnerCreateBackup:(idToken)=>({action:"ownerCreateBackup",idToken}),
-  qbOwnerPreviewRestore:(idToken,json)=>({action:"ownerPreviewRestore",idToken,json})
+  qbOwnerPreviewRestore:(idToken,json)=>({action:"ownerPreviewRestore",idToken,json}),
+  qbOwnerRestoreBackup:(idToken,json,confirmation)=>({action:"ownerRestoreBackup",idToken,json,confirmation})
  };
  async function call(method,args){
   if(!Object.prototype.hasOwnProperty.call(actions,method))throw new Error('此操作尚未串接');
@@ -1361,15 +1362,32 @@ async function exportBackup(){
     $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>尚未收到備份完成確認</h2><p>後端可能仍在執行，請勿立即重複備份。</p><p>訊息：'+esc(e.message||e)+'</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/drive/u/0/search?q='+encodeURIComponent('議會題庫_管理員備份')+'">查找雲端備份資料夾</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';
   }finally{btn.disabled=false;btn.textContent=old}
 }
+var qbRestorePending=null,qbRestoreBusy=false;
 async function onBackupFile(e){
-  var f=e.target.files[0];e.target.value='';if(!f)return;
+  var f=e.target.files[0];e.target.value='';if(!f||qbRestoreBusy)return;
   var btn=$('#bkImport'),old=btn.textContent;
+  qbRestorePending=null;
   try{qbRequireOwner();btn.disabled=true;btn.textContent='檢查中…';
-    var r=await qbServerCall('qbOwnerPreviewRestore',qbEditorToken,await f.text());
-    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>備份檔檢查通過</h2><p>備份時間：'+esc(fmtStamp(r.exportedAt))+'</p><p>題目 '+esc(r.cases)+' 題、版本 '+esc(r.versions)+' 個、附件 '+esc(r.files)+' 個。</p><p class="hint">目前僅檢查備份，尚未開放覆蓋正式資料庫。</p><button class="btn" data-act="mclose">關閉</button></div></div>';
+    var json=await f.text();
+    var r=await qbServerCall('qbOwnerPreviewRestore',qbEditorToken,json);
+    qbRestorePending=json;
+    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>備份檔檢查通過</h2><p>備份時間：'+esc(fmtStamp(r.exportedAt))+'</p><p>題目 '+esc(r.cases)+' 題、版本 '+esc(r.versions)+' 個、附件 '+esc(r.files)+' 個。</p><p>還原將覆蓋目前題庫，並先建立安全備份；現行權限名單不變。請確認其他編輯者已停止操作。</p><button class="btn primary" data-act="bkgo">確認覆蓋還原</button> <button class="btn" data-act="mclose">取消</button></div></div>';
   }catch(e){toast('檢查失敗：'+(e.message||e))}finally{btn.disabled=false;btn.textContent=old}
 }
-function runImport(){toast('尚未開放覆蓋還原')}
+async function runImport(){
+  if(qbRestoreBusy||!qbRestorePending)return;
+  try{qbRequireOwner();flushEditor();if(dirtyEditor||S.saving||pending.size||failedSaves.size)throw new Error('尚有未儲存資料，請先完成儲存');
+    if(qbTokenRemaining(qbEditorToken)<600000)throw new Error('請先重新登入，再選取備份檔');
+    if(prompt('此操作將覆蓋正式題庫。確認請輸入 RESTORE')!=='RESTORE')return;
+    qbRestoreBusy=true;var json=qbRestorePending;qbRestorePending=null;
+    $('#bkExport').disabled=true;$('#bkImport').disabled=true;
+    $('#modal').innerHTML='<div class="overlay"><div class="modal" role="dialog"><h2>正在還原資料庫…</h2><p>正在建立安全備份及重建資料，請勿關閉、重新整理或重複操作。</p></div></div>';
+    var r=await qbServerCall('qbOwnerRestoreBackup',qbEditorToken,json,'RESTORE');
+    if(!r||!r.ok)throw new Error('未取得還原成功確認');
+    alert('還原完成：'+r.cases+' 題、'+r.versions+' 個版本、'+r.files+' 個附件。安全備份 ID：'+r.safetyBackupFileId);location.reload();
+  }catch(e){if(qbRestoreBusy){$('#modal').innerHTML='<div class="overlay"><div class="modal" role="dialog"><h2>尚未確認還原結果</h2><p>'+esc(e.message||e)+'</p><p>請先至 Apps Script 執行項目確認結果，不要立即重試或編輯題庫。</p></div></div>';}else{toast(e.message||e);}}
+}
+window.addEventListener('beforeunload',function(e){if(qbRestoreBusy){e.preventDefault();e.returnValue='';}});
 /* ───────── 設定適用會期 ───────── */
 function openSettings(){
   var sess=allSessions(),act=activeSessions();
