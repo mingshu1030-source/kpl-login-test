@@ -38,7 +38,7 @@ body:not(.qb-editor) #editor{cursor:default}
 .qb-editor-history summary{font-weight:700;cursor:pointer;padding:6px 0}
 .qb-editor-add{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap}
 .qb-editor-add input{flex:1;min-width:220px;padding:9px;border:1px solid #bbb;border-radius:6px}
-</style><style>#foot,#bkExport,#bkImport{display:none!important} body:not(.qb-editor) [data-act="settings"],body:not(.qb-editor) [data-act="tmove"],body:not(.qb-editor) [data-act="gadd"],body:not(.qb-editor) [data-act="gjoin"],body:not(.qb-editor) [data-act="gpick"],body:not(.qb-editor) .addgrp,body:not(.qb-editor) .grip{display:none!important} body:not(.qb-editor) [data-gname]{pointer-events:none}</style></head><body>
+</style><style>body:not(.qb-editor) [data-act="settings"],body:not(.qb-editor) [data-act="tmove"],body:not(.qb-editor) [data-act="gadd"],body:not(.qb-editor) [data-act="gjoin"],body:not(.qb-editor) [data-act="gpick"],body:not(.qb-editor) .addgrp,body:not(.qb-editor) .grip{display:none!important} body:not(.qb-editor) [data-gname]{pointer-events:none}</style></head><body>
 <title>議會題庫</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -304,7 +304,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   <main id="app"><div class="empty">載入中…</div></main>
   <footer class="foot" id="foot" hidden>
     <div class="fl"><strong>資料備份</strong><span id="bkinfo"></span><span class="hint">備份檔包含所有題目、各版本內容、串連群組、主題順序與已上傳的原始檔。</span></div>
-    <div class="fa"><button class="btn primary" id="bkExport" type="button">匯出備份</button><button class="btn" id="bkImport" type="button">匯入備份</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
+    <div class="fa"><button class="btn primary" id="bkExport" type="button">匯出備份</button><button class="btn" id="bkImport" type="button">還原檔案檢查</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
   </footer>
 </div>
 <div id="modal"></div>
@@ -333,7 +333,9 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   qbOwnerRenameEditor:(idToken,oldEmail,newEmail)=>({action:'ownerRenameEditor',idToken,oldEmail,newEmail}),
   qbOwnerDeleteEditor:(idToken,email)=>({action:'ownerDeleteEditor',idToken,email}),
   qbOwnerUpdateEditor:(idToken,oldEmail,newEmail,note)=>({action:'ownerUpdateEditor',idToken,oldEmail,newEmail,note}),
-  qbRequireOwnerForBackup:(idToken)=>({action:'requireOwnerForBackup',idToken})
+  qbRequireOwnerForBackup:(idToken)=>({action:'requireOwnerForBackup',idToken}),
+  qbOwnerCreateBackup:(idToken)=>({action:"ownerCreateBackup",idToken}),
+  qbOwnerPreviewRestore:(idToken,json)=>({action:"ownerPreviewRestore",idToken,json})
  };
  async function call(method,args){
   if(!Object.prototype.hasOwnProperty.call(actions,method))throw new Error('此操作尚未串接');
@@ -1336,7 +1338,7 @@ document.addEventListener('dragend',function(){dragKey=null;clearDrop();$$('.tca
 function fmtStamp(iso){var d=new Date(iso);if(isNaN(d))return '';var p=function(n){return String(n).padStart(2,'0')};return (d.getFullYear()-1911)+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())}
 function qbUpdateBackupVisibility(){
   var foot=document.getElementById('foot');
-  if(foot)foot.hidden=true; // local-only backup is not a complete cloud backup
+  if(foot)foot.hidden=!qbOwnerVerified;
   var editorsBtn=document.getElementById('qbOwnerEditorsBtn');
   if(editorsBtn)editorsBtn.hidden=!qbOwnerVerified;
 }
@@ -1349,63 +1351,23 @@ function updateFoot(){
   el.innerHTML='目前共 '+S.cases.size+' 題・'+(last?'這個瀏覽器最近一次備份：'+esc(fmtStamp(last)):'尚未備份過')+(Store.mode==='local'?'・<b>本機暫存模式，資料只在這個瀏覽器，請定期備份</b>':'');
 }
 async function exportBackup(){
-  try{qbRequireOwner();await qbServerCall('qbRequireOwnerForBackup',qbEditorToken)}catch(e){toast(e.message||String(e));return}
-  var btn=$('#bkExport'),old=btn.textContent;btn.disabled=true;btn.textContent='整理中…';
-  try{
-    flushEditor();
-    var cases=allCasesArr().map(clone),groups=[];S.groups.forEach(function(g){groups.push(clone(g))});
-    var chunks={},missing=0;
-    for(var i=0;i<cases.length;i++){
-      var fs=cases[i].files||[];
-      for(var k=0;k<fs.length;k++)for(var n=0;n<fs[k].n;n++){
-        var key=fs[k].id+'_'+n;
-        try{var d=await Store.get('filechunks',key);if(d)chunks[key]=d.d;else missing++}catch(e){missing++}
-      }
-    }
-    var data={app:'議會題庫',format:1,exportedAt:new Date().toISOString(),cases:cases,groups:groups,settings:clone(S.settings),filechunks:chunks};
-    var d0=new Date(),p=function(x){return String(x).padStart(2,'0')};
-    var name='議會題庫備份-'+d0.getFullYear()+p(d0.getMonth()+1)+p(d0.getDate())+'-'+p(d0.getHours())+p(d0.getMinutes())+'.json';
-    var ok=await downloadBlob(name,new Blob([JSON.stringify(data)],{type:'application/json'}));
-    if(ok){tryLS(function(){localStorage.setItem('qbank2:lastBackup',new Date().toISOString())});updateFoot();toast('已匯出備份：'+cases.length+' 題、'+groups.length+' 個串連群組'+(missing?'（有 '+missing+' 個原始檔片段讀取失敗）':''))}
-  }catch(e){console.warn(e);toast('匯出備份失敗：'+(e.message||e))}
-  finally{btn.disabled=false;btn.textContent=old}
+  var btn=$('#bkExport'),old=btn.textContent;
+  try{qbRequireOwner();btn.disabled=true;btn.textContent='雲端備份中…';
+    var r=await qbServerCall('qbOwnerCreateBackup',qbEditorToken);
+    if(!r||!r.fileId)throw new Error('未取得備份檔案');
+    tryLS(function(){localStorage.setItem('qbank2:lastBackup',new Date().toISOString())});updateFoot();
+    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>雲端備份完成</h2><p>共 '+esc(r.count)+' 題，已儲存至 Google Drive。</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/'+encodeURIComponent(r.fileId)+'/view">開啟備份檔／下載</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';
+  }catch(e){toast('備份失敗：'+(e.message||e))}finally{btn.disabled=false;btn.textContent=old}
 }
-var pendingBackup=null;
-function onBackupFile(e){
-  try{qbRequireOwner()}catch(err){toast(err.message);e.target.value='';return}
+async function onBackupFile(e){
   var f=e.target.files[0];e.target.value='';if(!f)return;
-  var rd=new FileReader();
-  rd.onload=function(){
-    try{
-      var d=JSON.parse(rd.result);
-      if(d&&!d.app&&d['qbank2:cases']){
-        var pj=function(k){try{return JSON.parse(d[k]||'{}')}catch(x){return {}}};
-        var cs=pj('qbank2:cases'),gs=pj('qbank2:groups'),fc=pj('qbank2:filechunks'),mt=pj('qbank2:meta'),fcs={};
-        Object.keys(fc).forEach(function(k){fcs[k]=fc[k].d});
-        d={app:'議會題庫',cases:Object.keys(cs).map(function(k){return Object.assign({id:k},cs[k])}),groups:Object.keys(gs).map(function(k){return Object.assign({id:k},gs[k])}),settings:mt.settings||{},filechunks:fcs,exportedAt:new Date().toISOString()};
-      }
-      if(!d||d.app!=='議會題庫'||!Array.isArray(d.cases))throw new Error('不是這個系統匯出的備份檔');
-      pendingBackup=d;
-      $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog" aria-label="匯入備份"><h2>匯入備份</h2><p style="margin:0 0 8px">備份時間：'+esc(fmtStamp(d.exportedAt)||'未知')+'</p><p style="margin:0 0 8px">內含 <b>'+d.cases.length+'</b> 題、<b>'+(d.groups||[]).length+'</b> 個串連群組、<b>'+Object.keys(d.filechunks||{}).length+'</b> 個原始檔片段。</p><p class="hint" style="margin:0 0 14px">編號相同的題目會被備份內容覆蓋；備份裡沒有的題目不會被刪除。</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-act="bkgo">確定匯入</button><button type="button" class="btn" data-act="mclose">取消</button></div></div></div>';
-    }catch(err){toast('無法讀取備份檔：'+(err.message||err))}
-  };
-  rd.onerror=function(){toast('讀取檔案失敗')};
-  rd.readAsText(f);
+  var btn=$('#bkImport'),old=btn.textContent;
+  try{qbRequireOwner();btn.disabled=true;btn.textContent='檢查中…';
+    var r=await qbServerCall('qbOwnerPreviewRestore',qbEditorToken,await f.text());
+    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>備份檔檢查通過</h2><p>備份時間：'+esc(fmtStamp(r.exportedAt))+'</p><p>題目 '+esc(r.cases)+' 題、版本 '+esc(r.versions)+' 個、附件 '+esc(r.files)+' 個。</p><p class="hint">目前僅檢查備份，尚未開放覆蓋正式資料庫。</p><button class="btn" data-act="mclose">關閉</button></div></div>';
+  }catch(e){toast('檢查失敗：'+(e.message||e))}finally{btn.disabled=false;btn.textContent=old}
 }
-async function runImport(){
-  try{qbRequireOwner();await qbServerCall('qbRequireOwnerForBackup',qbEditorToken)}catch(e){toast(e.message||String(e));return}
-  var d=pendingBackup;if(!d)return;closeModal();
-  var total=d.cases.length+(d.groups||[]).length+Object.keys(d.filechunks||{}).length+1,done=0;
-  try{
-    var ck=d.filechunks||{};
-    for(var key in ck){await Store.put('filechunks',key,{d:ck[key]});if(++done%10===0)toast('匯入中… '+done+'/'+total)}
-    for(var i=0;i<d.cases.length;i++){var c=d.cases[i];if(!c||!c.id)continue;await Store.put('cases',c.id,c);if(++done%10===0)toast('匯入中… '+done+'/'+total)}
-    var gs=d.groups||[];
-    for(var j=0;j<gs.length;j++){if(gs[j]&&gs[j].id)await Store.put('groups',gs[j].id,gs[j]);done++}
-    if(d.settings&&typeof d.settings==='object'){var st=Object.assign({},d.settings,{id:'settings'});await Store.put('meta','settings',st)}
-    pendingBackup=null;toast('已匯入 '+d.cases.length+' 題');
-  }catch(e){console.warn(e);toast('匯入中斷：'+(e.message||e)+'，已匯入的部分會保留')}
-}
+function runImport(){toast('尚未開放覆蓋還原')}
 /* ───────── 設定適用會期 ───────── */
 function openSettings(){
   var sess=allSessions(),act=activeSessions();
