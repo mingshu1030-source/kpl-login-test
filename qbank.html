@@ -334,6 +334,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
   qbOwnerDeleteEditor:(idToken,email)=>({action:'ownerDeleteEditor',idToken,email}),
   qbOwnerUpdateEditor:(idToken,oldEmail,newEmail,note)=>({action:'ownerUpdateEditor',idToken,oldEmail,newEmail,note}),
   qbRequireOwnerForBackup:(idToken)=>({action:'requireOwnerForBackup',idToken}),
+  qbOwnerBackupStatus:(idToken)=>({action:"ownerBackupStatus",idToken}),
   qbOwnerCreateBackup:(idToken)=>({action:"ownerCreateBackup",idToken}),
   qbOwnerPreviewRestore:(idToken,json)=>({action:"ownerPreviewRestore",idToken,json}),
   qbOwnerRestoreBackup:(idToken,json,confirmation)=>({action:"ownerRestoreBackup",idToken,json,confirmation})
@@ -1337,30 +1338,48 @@ document.addEventListener('dragend',function(){dragKey=null;clearDrop();$$('.tca
 
 /* ───────── 備份 ───────── */
 function fmtStamp(iso){var d=new Date(iso);if(isNaN(d))return '';var p=function(n){return String(n).padStart(2,'0')};return (d.getFullYear()-1911)+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())}
+var qbBackupStatus=null,qbBackupStatusToken=null,qbBackupBusy=false;
+async function qbRefreshBackupStatus(){
+  var token=qbEditorToken;
+  try{var r=await qbServerCall("qbOwnerBackupStatus",token);if(qbOwnerVerified&&qbEditorToken===token){qbBackupStatus=r;updateFoot();}return r;}catch(e){return null;}
+}
 function qbUpdateBackupVisibility(){
   var foot=document.getElementById('foot');
   if(foot)foot.hidden=!qbOwnerVerified;
   var editorsBtn=document.getElementById('qbOwnerEditorsBtn');
   if(editorsBtn)editorsBtn.hidden=!qbOwnerVerified;
+  if(!qbOwnerVerified){qbBackupStatus=null;qbBackupStatusToken=null;}else if(qbBackupStatusToken!==qbEditorToken){qbBackupStatusToken=qbEditorToken;qbBackupStatus=null;qbRefreshBackupStatus();}
+  updateFoot();
 }
 function qbRequireOwner(){
   if(!qbOwnerVerified||!qbEditorToken)throw new Error('只有已登入的 Owner 可以操作資料備份');
 }
 function updateFoot(){
   var el=$('#bkinfo');if(!el)return;
-  var last=tryLS(function(){return localStorage.getItem('qbank2:lastBackup')});
-  el.innerHTML='目前共 '+S.cases.size+' 題・'+(last?'這個瀏覽器最近一次備份：'+esc(fmtStamp(last)):'尚未備份過')+(Store.mode==='local'?'・<b>本機暫存模式，資料只在這個瀏覽器，請定期備份</b>':'');
+  var r=qbBackupStatus;
+  el.textContent='目前共 '+S.cases.size+' 題・'+(!r?'尚未取得雲端備份狀態':r.found?'最近雲端備份：'+fmtStamp(r.exportedAt):'尚未備份過');
 }
 async function exportBackup(){
-  var btn=$('#bkExport'),old=btn.textContent;
-  try{qbRequireOwner();btn.disabled=true;btn.textContent='雲端備份中…';
-    var r=await qbServerCall('qbOwnerCreateBackup',qbEditorToken);
-    if(!r||!r.fileId)throw new Error('未取得備份檔案');
-    tryLS(function(){localStorage.setItem('qbank2:lastBackup',new Date().toISOString())});updateFoot();
-    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>雲端備份完成</h2><p>共 '+esc(r.count)+' 題，已儲存至 Google Drive。</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/'+encodeURIComponent(r.fileId)+'/view">開啟備份檔／下載</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';
-  }catch(e){
-    $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>尚未收到備份完成確認</h2><p>後端可能仍在執行，請勿立即重複備份。</p><p>訊息：'+esc(e.message||e)+'</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/drive/u/0/search?q='+encodeURIComponent('議會題庫_管理員備份')+'">查找雲端備份資料夾</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';
-  }finally{btn.disabled=false;btn.textContent=old}
+  if(qbBackupBusy||qbRestoreBusy)return;
+  var btn=$('#bkExport'),old=btn.textContent,token=qbEditorToken;
+  try{qbRequireOwner();if(qbTokenRemaining(token)<480000)throw new Error('請先重新登入再備份');
+    qbBackupBusy=true;btn.disabled=true;$('#bkImport').disabled=true;btn.textContent='確認雲端狀態…';
+    var baseline=await qbRefreshBackupStatus();if(!baseline)throw new Error('無法取得備份狀態，尚未啟動備份');
+    btn.textContent='雲端備份中…';
+    var result=null,finished=false;
+    qbServerCall('qbOwnerCreateBackup',token).then(function(r){result=r;finished=true;},function(){finished=true;});
+    var deadline=Date.now()+420000,latest=null;
+    while(Date.now()<deadline&&qbOwnerVerified&&qbEditorToken===token){
+      await new Promise(function(resolve){setTimeout(resolve,10000)});
+      if(!qbOwnerVerified||qbEditorToken!==token)break;
+      latest=await qbRefreshBackupStatus();
+      if(latest&&latest.found&&latest.fileId!==baseline.fileId){
+        if(result&&result.fileId&&result.fileId!==latest.fileId)continue;
+        $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" role="dialog"><h2>已確認新增雲端備份</h2><p>備份時間：'+esc(fmtStamp(latest.exportedAt))+'</p><p>'+esc(latest.fileName)+'</p><p><a class="btn primary" target="_blank" rel="noopener noreferrer" href="https://drive.google.com/file/d/'+encodeURIComponent(latest.fileId)+'/view">開啟備份檔／下載</a></p><button class="btn" data-act="mclose">關閉</button></div></div>';return;
+      }
+    }
+    throw new Error('尚未確認新增備份檔，請先查看 Google Drive，勿立即重試');
+  }catch(e){toast(e.message||e);}finally{qbBackupBusy=false;btn.disabled=false;$('#bkImport').disabled=false;btn.textContent=old;}
 }
 var qbRestorePending=null,qbRestoreBusy=false;
 async function onBackupFile(e){
