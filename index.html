@@ -1,4 +1,6 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}  #foot[hidden]{display:none!important}
+
+.qb-sort-tab,.qb-file-grip{cursor:grab}.qb-file-grip{padding:4px 8px;color:#777;font-size:20px;user-select:none}.vtab.qb-sort-before{box-shadow:inset 3px 0 #2878c8}.vtab.qb-sort-after{box-shadow:inset -3px 0 #2878c8}.filelist li.qb-sort-before{box-shadow:inset 0 3px #2878c8}.filelist li.qb-sort-after{box-shadow:inset 0 -3px #2878c8}
 </style><style>
 /* 原始 Claude 建檔介面恢復。寫入由 Google 驗證及雲端後端處理。 */
 body:not(.qb-editor) #newCase,
@@ -481,7 +483,9 @@ var Store={mode:'cloud',mem:{},watchers:{},cloudIds:new Set(),
     await new Promise(function(resolve,reject){
       google.script.run.withSuccessHandler(function(payload){
         self.mem={cases:{},groups:{},meta:{}};
-        (payload.cases||[]).forEach(function(c){self.mem.cases[c.id]=c;self.cloudIds.add(String(c.id))});
+        (payload.cases||[]).forEach(function(c){
+          ['versions','files'].forEach(function(k){var order=c[k==='versions'?'versionOrder':'fileOrder'];if(!Array.isArray(order))return;var ranks=new Map(order.map(function(id,i){return [String(id),i]}));(c[k]||[]).sort(function(a,b){return (ranks.has(String(a.id))?ranks.get(String(a.id)):Infinity)-(ranks.has(String(b.id))?ranks.get(String(b.id)):Infinity)});});
+          self.mem.cases[c.id]=c;self.cloudIds.add(String(c.id))});
         (payload.groups||[]).forEach(function(g){self.mem.groups[g.id]=g});
         self.mem.meta.settings=Object.assign({id:'settings'},payload.settings||{});
         resolve();
@@ -503,6 +507,8 @@ var Store={mode:'cloud',mem:{},watchers:{},cloudIds:new Set(),
     if(!qbEditorToken||qbTokenRemaining(qbEditorToken)<=0)throw new Error('登入憑證已到期，請重新登入');
     if(!String(obj.subject||'').trim() || (!this.cloudIds.has(String(id)) && !(obj.versions||[]).some(function(v){return v.html&&(htmlToText(v.html).trim()||/<img\b/i.test(v.html))})))throw new Error('草稿尚未填妥題目及答覆'); // 保留空白草稿於畫面；有題目與答覆才雲端儲存
     var data=JSON.parse(JSON.stringify(obj));
+    data.versionOrder=(obj.versions||[]).map(function(v){return String(v.id)});
+    data.fileOrder=(obj.files||[]).map(function(f){return String(f.id)});
     data.versions=(obj.versions||[]).map(function(v){
       return {id:v.id,label:v.label,at:v.at,html:(v._lazyHtml&&!v._htmlLoaded)?null:v.html};
     });
@@ -786,6 +792,18 @@ function exportName(c){
   return (base||'未命名')+'.docx';
 }
 function updateFname(){var c=curCase();var el=$('#fname');if(c&&el)el.textContent='檔名：'+exportName(c)}
+function qbBindDetailSort(box,selector,key,horizontal){
+  if(!box||!qbCanSort())return;
+  var c=curCase(),source=null;
+  function clear(){box.querySelectorAll('.qb-sort-before,.qb-sort-after').forEach(function(el){el.classList.remove('qb-sort-before','qb-sort-after')});}
+  function id(el){return horizontal?el.dataset.v:el.dataset.sortFile;}
+  box.querySelectorAll(selector).forEach(function(el){if(horizontal){el.draggable=true;el.title='左右拖曳調整版本順序';el.classList.add('qb-sort-tab');}});
+  box.ondragstart=function(e){var el=e.target.closest(selector);if(!el||!qbCanSort()||(!horizontal&&!e.target.closest('.qb-file-grip')))return;source=id(el);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',source);};
+  box.ondragover=function(e){var el=e.target.closest(selector);if(source===null||!el||!qbCanSort())return;e.preventDefault();clear();var r=el.getBoundingClientRect();el.classList.add((horizontal?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2)?'qb-sort-after':'qb-sort-before');};
+  box.ondrop=function(e){var el=e.target.closest(selector);if(source===null||!el||!qbCanSort()||curCase()!==c)return;e.preventDefault();var target=id(el),from=source;source=null;clear();if(from===target)return;var arr=c[key],i=arr.findIndex(function(x){return String(x.id)===from});if(i<0)return;var r=el.getBoundingClientRect(),after=horizontal?e.clientX>r.left+r.width/2:e.clientY>r.top+r.height/2;flushEditor();var item=arr.splice(i,1)[0],j=arr.findIndex(function(x){return String(x.id)===target});arr.splice(j+(after?1:0),0,item);saveCase(c,false);if(horizontal)renderVersions();else renderFiles();};
+  box.ondragend=function(){source=null;clear();};
+}
+
 function renderVersions(){
   var c=curCase(),v=curVer(c);
   $('#vtabs').innerHTML=c.versions.map(function(x,i){return '<button type="button" class="vtab" role="tab" data-act="vsel" data-v="'+x.id+'" aria-selected="'+(x.id===v.id)+'">'+esc(x.label||('第'+(i+1)+'版'))+'<small>'+roc(x.at)+'</small></button>'}).join('')+
@@ -798,6 +816,7 @@ function renderVersions(){
   $('#vdate').disabled=true;
   return;
 }
+  qbBindDetailSort($('#vtabs'),'.vtab','versions',true);
   $('#vlabel').addEventListener('input',function(e){v.label=e.target.value;scheduleVersionMeta()});
   $('#vdate').addEventListener('change',function(e){
     if(!e.target.value)return;v.at=e.target.value;scheduleVersionMeta();
@@ -1011,7 +1030,7 @@ function renderFiles(){
   var fs=c.files||[];
   box.innerHTML=fs.length?
     '<ul class="filelist">'+fs.map(function(f){
-      return '<li><span class="nm">'+esc(f.name)+'</span>'+
+      return '<li data-sort-file="'+esc(f.id)+'">'+(qbCanSort()?'<span class="qb-file-grip" title="拖曳排序" draggable="true">⠿</span>':'')+'<span class="nm">'+esc(f.name)+'</span>'+
         '<span class="hint">'+fmtSize(f.size)+'・'+roc(f.at)+'</span>'+
         '<button type="button" class="btn small" data-act="fdown" data-v="'+f.id+'">下載</button>'+
         (document.body.classList.contains('qb-editor')?
@@ -1019,6 +1038,7 @@ function renderFiles(){
         '</li>';
     }).join('')+'</ul>':
     '<p class="hint" style="margin:0">尚未上傳原始檔。</p>';
+  if(qbCanSort())qbBindDetailSort(box,'li[data-sort-file]','files',false);
 }
 
 async function readFileChunks(f){
