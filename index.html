@@ -2262,6 +2262,26 @@ document.getElementById('qbRenewBtn').addEventListener('click',async function(){
   qbSessionNotice();
 });
 setInterval(qbSessionNotice,15000);
+  var qbClock=document.createElement('div');
+qbClock.id='qbSessionClock';
+qbClock.style.cssText='position:fixed;top:0;right:20px;z-index:9999;padding:4px 12px;border-radius:0 0 8px 8px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;pointer-events:none;box-shadow:0 1px 4px #00000012;';
+qbClock.hidden=true;
+document.body.appendChild(qbClock);
+
+function qbUpdateSessionClock(){
+  var token=qbEditorToken||qbLoginToken;
+  qbClock.hidden=!token;
+  if(!token)return;
+  var left=qbTokenRemaining(token);
+  var sec=Math.max(0,Math.ceil(left/1000));
+  var mm=String(Math.floor(sec/60)).padStart(2,'0');
+  var ss=String(sec%60).padStart(2,'0');
+  qbClock.textContent=left<=0?'登入已到期':'◷ 登入剩餘 '+mm+':'+ss;
+  qbClock.style.background=left<=0?'#fbe3e3':left<=300000?'#fff0d5':'#e4efed';
+  qbClock.style.color=left<=0?'#b33c3c':left<=300000?'#a36b16':'#577c75';
+}
+setInterval(qbUpdateSessionClock,1000);
+qbUpdateSessionClock();
 document.addEventListener('visibilitychange',qbSessionNotice);
 window.addEventListener('beforeunload',function(e){if(failedSaves.size||pending.size||S.saving||dirtyEditor){e.preventDefault();e.returnValue='';}});
 
