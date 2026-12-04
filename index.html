@@ -1911,7 +1911,7 @@ async function onBatch(e){
       if(!meta.session)warn.push('沒辨識到會期，已用「'+c.session+'」');
       if(!meta.councilor)warn.push('沒辨識到議員');
       if(!meta.subject)warn.push('沒辨識到質詢事項');
-      if(!meta.qDate&&c.type!=='執行報告表')warn.push('質詢日期空白，請補上');
+      if(!meta.qDate&&c.type!=='執行報告表')warn.push('質詢日期空白');
       var dup=null;S.cases.forEach(function(x){if(who(x)&&who(x)===who(c)&&x.subject&&x.subject===c.subject)dup=x});
       if(dup)warn.push('題庫裡已有相同議員與事項的題目，可能重複');
       S.cases.set(c.id,c);reindex(c);persist('cases',c);
@@ -1919,7 +1919,7 @@ async function onBatch(e){
     }catch(err){console.warn(err);results.push({ok:false,name:f.name,err:err.message||String(err)})}
   }
   var okn=results.filter(function(r){return r.ok}).length;
-  $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" style="max-width:640px" role="dialog" aria-label="批次建檔結果"><h2>批次建檔完成</h2><p style="margin:0 0 8px">成功 <b>'+okn+'</b> 題'+(okn<results.length?'，失敗 <b>'+(results.length-okn)+'</b> 個檔案':'')+'。議題主題需要你自己補；關鍵字是自動提取的建議，請點進去檢查。</p>'+
+  $('#modal').innerHTML='<div class="overlay" data-act="mclose"><div class="modal" style="max-width:640px" role="dialog" aria-label="批次建檔結果"><h2>批次建檔完成</h2><p style="margin:0 0 8px">成功 <b>'+okn+'</b> 題'+(okn<results.length?'，失敗 <b>'+(results.length-okn)+'</b> 個檔案':'')+'。請選擇議案主題；關鍵字自動建議提取，請檢查調整。</p>'+
     results.map(function(r){
       return r.ok?'<div class="sumrow"><span class="pill '+typeCls(r.c.type)+'">'+esc(r.c.type)+'</span><a href="#case-'+esc(r.c.id)+'" data-act="mclose">'+esc((who(r.c)?who(r.c)+'｜':'')+(r.c.subject||r.name).slice(0,60))+'</a>'+r.warn.map(function(w){return '<span class="warn">⚠ '+esc(w)+'</span>'}).join('')+'</div>'
         :'<div class="sumrow"><span>'+esc(r.name)+'</span><span class="warn">⚠ 讀取失敗：'+esc(r.err)+'</span></div>';
